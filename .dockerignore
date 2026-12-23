@@ -1,14 +1,17 @@
 .git
+.github
 .venv
-.env
-__pycache__/
-*.py[cod]
-.pytest_cache/
+**/.env*
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.ruff_cache/
 
 frontend/node_modules/
 frontend/dist/
 
 backend/storage/
-*.log
+backend/tests/
+**/*.log
 pr.ipynb
 stitch/
