@@ -135,11 +135,6 @@ def make_module(
     )
 
 
-def split_points(total: float, parts: list[str]) -> dict[str, float]:
-    share = total / max(1, len(parts))
-    return {part: round(share, 2) for part in parts}
-
-
 def contains_any(values: list[str], keywords: set[str]) -> bool:
     text = " ".join(values).lower()
     return any(k in text for k in keywords)

@@ -1,9 +1,9 @@
 import json
 import logging
 import re
-from typing import Any, Type, TypeVar
+from typing import Any, Callable, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.config import get_settings
 
@@ -13,7 +13,13 @@ JSON_SYSTEM = (
     "Do not include markdown, prose, or code fences outside the JSON object."
 )
 
+# The OpenAI client otherwise waits up to 10 minutes per attempt.
+REQUEST_TIMEOUT_SECONDS = 90
+
+R = TypeVar("R")
 T = TypeVar("T", bound=BaseModel)
+Provider = tuple[str, Callable[[], Any]]
+
 logger = logging.getLogger("devlens.llm")
 
 
@@ -32,17 +38,16 @@ def _extract_json(raw: str) -> dict[str, Any]:
 
 
 def _safe_error(exc: Exception) -> str:
+    # Parsing and validation errors quote the model output, which contains CV content.
+    if isinstance(exc, ValidationError):
+        fields = sorted({".".join(str(part) for part in error["loc"]) for error in exc.errors(include_input=False)})
+        return f"{type(exc).__name__}: {exc.error_count()} invalid field(s): {', '.join(fields)[:140]}"
+    if isinstance(exc, ValueError):
+        return type(exc).__name__
     message = re.sub(r"\s+", " ", str(exc)).strip()
     if len(message) > 180:
         message = f"{message[:177]}..."
     return f"{type(exc).__name__}: {message}"
-
-
-def _provider_name(factory) -> str:
-    return {
-        "_openrouter_llm": "openrouter",
-        "_bedrock_llm": "bedrock",
-    }.get(getattr(factory, "__name__", ""), getattr(factory, "__name__", "unknown"))
 
 
 def _openrouter_llm():
@@ -57,6 +62,8 @@ def _openrouter_llm():
         base_url=settings.openrouter_api_base,
         temperature=0.15,
         max_tokens=4096,
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        max_retries=2,
         default_headers={
             "HTTP-Referer": "http://127.0.0.1:5173",
             "X-Title": "DevLens",
@@ -66,6 +73,7 @@ def _openrouter_llm():
 
 def _bedrock_llm():
     settings = get_settings()
+    from botocore.config import Config
     from langchain_aws import ChatBedrockConverse
 
     return ChatBedrockConverse(
@@ -73,105 +81,62 @@ def _bedrock_llm():
         region_name=settings.aws_region,
         temperature=0.15,
         max_tokens=4096,
+        config=Config(
+            connect_timeout=5,
+            read_timeout=REQUEST_TIMEOUT_SECONDS,
+            retries={"mode": "standard", "max_attempts": 3},
+        ),
     )
 
 
-def _invoke_json_with_order(prompt: str, factories, system: str = JSON_SYSTEM) -> dict[str, Any]:
+def _openrouter_first() -> tuple[Provider, ...]:
+    return (("openrouter", _openrouter_llm), ("bedrock", _bedrock_llm))
+
+
+def _bedrock_first() -> tuple[Provider, ...]:
+    return (("bedrock", _bedrock_llm), ("openrouter", _openrouter_llm))
+
+
+def _first_success(providers: tuple[Provider, ...], call: Callable[[Any], R], mode: str) -> R:
     errors: list[str] = []
-    for factory in factories:
-        provider = _provider_name(factory)
+    for provider, factory in providers:
         try:
-            logger.info("LLM provider attempt provider=%s", provider)
+            logger.info("LLM provider attempt provider=%s mode=%s", provider, mode)
             llm = factory()
             if llm is None:
                 logger.info("LLM provider skipped provider=%s reason=not_configured", provider)
                 continue
-            response = llm.invoke([("system", system), ("user", prompt)])
-            parsed = _extract_json(str(response.content))
-            logger.info("LLM provider success provider=%s", provider)
-            return parsed
+            result = call(llm)
+            logger.info("LLM provider success provider=%s mode=%s", provider, mode)
+            return result
         except Exception as exc:
             safe = _safe_error(exc)
-            logger.warning("LLM provider failed provider=%s error=%s", provider, safe)
-            errors.append(f"{factory.__name__}: {safe}")
+            logger.warning("LLM provider failed provider=%s mode=%s error=%s", provider, mode, safe)
+            errors.append(f"{provider}: {safe}")
     raise RuntimeError("; ".join(errors) or "No LLM provider configured")
 
 
-def _invoke_model_with_order(prompt: str, model: Type[T], factories, system: str = JSON_SYSTEM) -> T:
-    errors: list[str] = []
-    for factory in factories:
-        provider = _provider_name(factory)
-        try:
-            logger.info("LLM provider attempt provider=%s mode=structured", provider)
-            llm = factory()
-            if llm is None:
-                logger.info("LLM provider skipped provider=%s reason=not_configured", provider)
-                continue
-            structured = llm.with_structured_output(model)
-            response = structured.invoke([("system", system), ("user", prompt)])
-            logger.info("LLM provider success provider=%s mode=structured", provider)
-            if isinstance(response, model):
-                return response
-            return model.model_validate(response)
-        except Exception as exc:
-            safe = _safe_error(exc)
-            logger.warning("LLM provider failed provider=%s mode=structured error=%s", provider, safe)
-            errors.append(f"{factory.__name__}: {safe}")
-    raise RuntimeError("; ".join(errors) or "No LLM provider configured")
+def _invoke_model(prompt: str, model: type[T], system: str, providers: tuple[Provider, ...]) -> T:
+    def call(llm: Any) -> T:
+        response = llm.with_structured_output(model).invoke([("system", system), ("user", prompt)])
+        return response if isinstance(response, model) else model.model_validate(response)
+
+    return _first_success(providers, call, "structured")
 
 
-def invoke_json(prompt: str) -> dict[str, Any]:
-    return invoke_json_openrouter_first(prompt)
+def invoke_model_openrouter_first(prompt: str, model: type[T], system: str = JSON_SYSTEM) -> T:
+    return _invoke_model(prompt, model, system, _openrouter_first())
 
 
-def invoke_json_openrouter_first(prompt: str, system: str = JSON_SYSTEM) -> dict[str, Any]:
-    return _invoke_json_with_order(prompt, (_openrouter_llm, _bedrock_llm), system)
+def invoke_model_bedrock_first(prompt: str, model: type[T], system: str = JSON_SYSTEM) -> T:
+    return _invoke_model(prompt, model, system, _bedrock_first())
 
 
-def invoke_json_bedrock_first(prompt: str, system: str = JSON_SYSTEM) -> dict[str, Any]:
-    return _invoke_json_with_order(prompt, (_bedrock_llm, _openrouter_llm), system)
+def invoke_json(prompt: str, system: str = JSON_SYSTEM) -> dict[str, Any]:
+    def call(llm: Any) -> dict[str, Any]:
+        return _extract_json(str(llm.invoke([("system", system), ("user", prompt)]).content))
 
-
-def invoke_bedrock_json(prompt: str, system: str = JSON_SYSTEM) -> dict[str, Any]:
-    try:
-        logger.info("LLM provider attempt provider=bedrock")
-        llm = _bedrock_llm()
-        response = llm.invoke([("system", system), ("user", prompt)])
-        parsed = _extract_json(str(response.content))
-        logger.info("LLM provider success provider=bedrock")
-        return parsed
-    except Exception as exc:
-        safe = _safe_error(exc)
-        logger.warning("LLM provider failed provider=bedrock error=%s", safe)
-        raise RuntimeError(f"_bedrock_llm: {safe}") from exc
-
-
-def invoke_bedrock_model(prompt: str, model: Type[T], system: str = JSON_SYSTEM) -> T:
-    try:
-        logger.info("LLM provider attempt provider=bedrock mode=structured")
-        llm = _bedrock_llm()
-        structured = llm.with_structured_output(model)
-        response = structured.invoke([("system", system), ("user", prompt)])
-        logger.info("LLM provider success provider=bedrock mode=structured")
-        if isinstance(response, model):
-            return response
-        return model.model_validate(response)
-    except Exception as exc:
-        safe = _safe_error(exc)
-        logger.warning("LLM provider failed provider=bedrock mode=structured error=%s", safe)
-        raise RuntimeError(f"_bedrock_llm_structured: {safe}") from exc
-
-
-def invoke_model_openrouter_first(prompt: str, model: Type[T], system: str = JSON_SYSTEM) -> T:
-    return _invoke_model_with_order(prompt, model, (_openrouter_llm, _bedrock_llm), system)
-
-
-def invoke_model_bedrock_first(prompt: str, model: Type[T], system: str = JSON_SYSTEM) -> T:
-    return _invoke_model_with_order(prompt, model, (_bedrock_llm, _openrouter_llm), system)
-
-
-def invoke_model(prompt: str, model: Type[BaseModel]) -> BaseModel:
-    return invoke_model_openrouter_first(prompt, model)
+    return _first_success(_openrouter_first(), call, "json")
 
 
 def provider_status() -> dict[str, Any]:

@@ -1,9 +1,15 @@
+import logging
 import re
 
 from app.schemas.cv import CandidateProfile, ModuleScore
+from app.services.extractor import mentions_internship
 from app.services.scoring.llm_modules import HYBRID_MODULES, LLM_MODULES, llm_score_module
 from app.services.scoring.utils import contains_any, make_module
 
+
+logger = logging.getLogger("devlens.scoring")
+
+SCORING_FALLBACK_NOTE = "LLM scoring unavailable; baseline used."
 
 ROLE_SKILLS = {
     "backend": {"fastapi", "django", "flask", "node", "express", "spring", "postgres", "mysql", "redis", "api", "rest", "docker", "aws"},
@@ -133,8 +139,7 @@ def project_work(profile: CandidateProfile, max_score: float) -> ModuleScore:
 
 def professional_experience(profile: CandidateProfile, max_score: float) -> ModuleScore:
     months = profile.total_experience_months
-    text = profile.raw_cv_text.lower()
-    inferred_months = months or (2 if "intern" in text else 0)
+    inferred_months = months or (2 if mentions_internship(profile.raw_cv_text) else 0)
     duration = min(max_score * 0.55, inferred_months / 60 * max_score * 0.55)
     role_projects = _project_role_matches(profile)
     relevance = max_score * (0.20 if role_projects else 0.08 if contains_any(_all_skills(profile), ROLE_SKILLS.get(profile.target_role, set())) else 0)
@@ -163,7 +168,8 @@ def engineering_practices(profile: CandidateProfile, max_score: float) -> Module
 
     testing_full = bool(profile.testing_tools) or bool(re.search(r"\b(pytest|jest|cypress|playwright|selenium|unit tests?|integration tests?|e2e tests?|test coverage|test suite|testing framework)\b", raw))
     version_full = bool(profile.github_url and re.search(r"\b(branching|pull request|code review|git workflow|version control workflow)\b", raw))
-    version_partial = profile.has_github or "github" in raw or "git" in raw
+    # \bgit covers git, GitHub and GitLab without matching "digital".
+    version_partial = profile.has_github or "github" in raw or bool(re.search(r"\bgit", raw))
     ci_full = bool(re.search(r"\b(ci/cd pipeline|github actions workflow|pipeline stages|rollback|deployment frequency|infrastructure as code|terraform)\b", raw))
     ci_partial = any(term in raw for term in ["github actions", "ci/cd", "pipeline", "mlops", "llmops"])
     architecture_full = bool(re.search(r"\b(system design|scalability|architectural trade[- ]offs?|fault tolerance|distributed systems|high availability)\b", raw))
@@ -301,5 +307,6 @@ def score_one(key: str, profile: CandidateProfile, max_score: float) -> ModuleSc
     try:
         return llm_score_module(key, profile, max_score, baseline)
     except Exception as exc:
-        baseline.llm_reasoning += f" LLM scoring unavailable; baseline used. Reason: {exc}"
+        logger.warning("LLM scoring failed; using baseline. module=%s error=%s", key, type(exc).__name__)
+        baseline.llm_reasoning += f" {SCORING_FALLBACK_NOTE}"
         return baseline

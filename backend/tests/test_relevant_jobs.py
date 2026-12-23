@@ -178,6 +178,15 @@ class RelevantJobsServiceTests(unittest.TestCase):
         self.assertEqual(len(http_client.calls), 1)
         self.assertEqual(len(jobs), 1)
 
+    def test_malformed_row_is_skipped(self):
+        http_client = FakeHttpClient([sample_job(id="bad", salary_min="not a number"), sample_job(id="good")])
+
+        with patch("app.services.jobs.get_settings", return_value=DummySettings()):
+            jobs, _, metadata = fetch_relevant_jobs("candidate-1", sample_profile(), build_job_filters(), http_client=http_client)
+
+        self.assertEqual([job.id for job in jobs], ["good"])
+        self.assertEqual(metadata["source_rows"], 2)
+
     def test_cache_key_uses_devlens_namespace(self):
         filters = build_job_filters(employment_type="full-time", limit=50)
 
@@ -227,6 +236,22 @@ class RelevantJobsEndpointTests(unittest.TestCase):
         self.assertNotIn("match_score", payload["jobs"][0])
         self.assertNotIn("matched_skills", payload["jobs"][0])
         self.assertNotIn("missing_skills", payload["jobs"][0])
+
+    def test_unusable_supabase_responses_are_a_gateway_error(self):
+        def not_json():
+            raise ValueError("Expecting value: SECRET")
+
+        bodies = [SimpleNamespace(json=not_json), SimpleNamespace(json=lambda: {"message": "SECRET"})]
+        for response in bodies:
+            response.raise_for_status = lambda: None
+            with patch("app.routers.jobs.load_result", return_value=SimpleNamespace(profile=sample_profile())):
+                with patch("app.services.jobs.get_settings", return_value=DummySettings()):
+                    with patch("app.services.jobs.httpx.Client") as http_client:
+                        http_client.return_value.__enter__.return_value.get.return_value = response
+                        result = TestClient(app).get("/candidates/candidate-1/jobs")
+
+            self.assertEqual(result.status_code, 502)
+            self.assertNotIn("SECRET", result.text)
 
     def test_candidate_jobs_endpoint_rejects_unsupported_candidate_role(self):
         with patch("app.routers.jobs.load_result", return_value=SimpleNamespace(profile=sample_profile("unknown_role"))):

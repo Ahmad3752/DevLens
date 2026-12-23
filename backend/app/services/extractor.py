@@ -1,10 +1,32 @@
+import logging
 import re
 from datetime import date
 from typing import Iterable
 
+from pydantic import create_model
+
 from app.schemas.cv import CandidateProfile, Project, Publication
 from app.services.llm_client import invoke_model_openrouter_first
 
+
+logger = logging.getLogger("devlens.extractor")
+
+EXTRACTION_FALLBACK_WARNING = "LLM extraction unavailable; deterministic extraction used."
+MAX_PROMPT_CV_CHARS = 18_000
+
+# The LLM is not asked for fields we already have. raw_cv_text in particular made it
+# repeat the whole CV, which used up the output token limit on longer documents.
+_KNOWN_FIELDS = {"target_role", "raw_cv_text", "raw_extraction_json"}
+ExtractedProfile = create_model(
+    "ExtractedProfile",
+    # Sent as the tool description. Bedrock rejects the request when it is empty.
+    __doc__="Developer profile extracted from a CV.",
+    **{
+        name: (field.annotation, field)
+        for name, field in CandidateProfile.model_fields.items()
+        if name not in _KNOWN_FIELDS
+    },
+)
 
 VOCAB = {
     "programming_languages": ["Python", "JavaScript", "TypeScript", "Java", "C++", "C#", "Go", "Rust", "PHP", "Ruby", "Kotlin", "Swift", "Dart", "R", "SQL", "HTML", "CSS"],
@@ -67,7 +89,10 @@ def _dedupe(values: Iterable[str]) -> list[str]:
 def _find_terms(text: str, terms: list[str]) -> list[str]:
     found = []
     for term in terms:
-        pattern = r"(?<![A-Za-z0-9+#.])" + re.escape(term) + r"(?![A-Za-z0-9+#.])"
+        # A full stop ends a sentence unless more text follows it, as in "Next.js". One-letter
+        # terms stay strict so that an initial such as "R." is not read as the language R.
+        end = r"(?![A-Za-z0-9+#.])" if len(term) == 1 else r"(?![A-Za-z0-9+#]|\.[A-Za-z0-9])"
+        pattern = r"(?<![A-Za-z0-9+#.])" + re.escape(term) + end
         if re.search(pattern, text, re.I):
             found.append(term)
     return _dedupe(found)
@@ -119,7 +144,7 @@ def _looks_like_project_title(line: str) -> bool:
     return bool(re.search(title_markers, clean, re.I))
 
 
-def _project_flags(block: str) -> tuple[bool, bool, bool, str]:
+def _project_flags(block: str) -> tuple[bool, bool, bool]:
     production = bool(re.search(
         r"\b(deployed|production|live|users?|render|vercel|netlify|app store|play store|hosted|public demo|live demo)\b",
         block,
@@ -132,7 +157,7 @@ def _project_flags(block: str) -> tuple[bool, bool, bool, str]:
         re.I,
     ))
     ownership = bool(re.search(r"\b(built|designed|implemented|led|owned|created|developed|engineered|architected)\b", block, re.I))
-    return production, impact, ownership, block
+    return production, impact, ownership
 
 
 def _valid_project(title: str, description: str, candidate_name: str | None, technologies: list[str]) -> bool:
@@ -167,7 +192,7 @@ def _parse_projects(raw_text: str, candidate_name: str | None) -> list[Project]:
             current_title = None
             current_lines = []
             return
-        production, impact, ownership, _ = _project_flags(block)
+        production, impact, ownership = _project_flags(block)
         bullet_count = len([line for line in current_lines if line.startswith(("•", "-", "*"))])
         complexity = "very_high" if len(tech) >= 8 and bullet_count >= 3 else "high" if len(tech) >= 4 and len(block) >= 220 else "medium"
         projects.append(Project(
@@ -191,17 +216,17 @@ def _parse_projects(raw_text: str, candidate_name: str | None) -> list[Project]:
             current_lines.append(line)
     flush()
 
-    seen: set[str] = set()
-    unique: list[Project] = []
+    return _unique_projects(projects)
+
+
+def _unique_projects(projects: list[Project]) -> list[Project]:
+    by_title: dict[str, Project] = {}
     for project in projects:
-        key = _header_key(project.title)
-        if key not in seen:
-            seen.add(key)
-            unique.append(project)
-    return unique[:5]
+        by_title.setdefault(_header_key(project.title), project)
+    return list(by_title.values())[:5]
 
 
-def _sanitize_projects(projects: list[Project], raw_text: str, candidate_name: str | None) -> list[Project]:
+def _sanitize_projects(projects: list[Project], candidate_name: str | None) -> list[Project]:
     sanitized: list[Project] = []
     for project in projects:
         block = f"{project.title} {project.description}".strip()
@@ -212,22 +237,14 @@ def _sanitize_projects(projects: list[Project], raw_text: str, candidate_name: s
             tech = _dedupe(tech)
         if not _valid_project(project.title, block, candidate_name, tech):
             continue
-        production, impact, ownership, _ = _project_flags(block)
+        production, impact, ownership = _project_flags(block)
         project.technologies = tech
         project.has_production_evidence = bool(project.has_production_evidence or production)
         project.has_measurable_impact = bool(project.has_measurable_impact or impact)
         project.has_ownership_signal = bool(project.has_ownership_signal or ownership)
         project.evidence_source = project.evidence_source or "LLM extraction"
         sanitized.append(project)
-
-    seen: set[str] = set()
-    unique: list[Project] = []
-    for project in sanitized:
-        key = _header_key(project.title)
-        if key not in seen:
-            seen.add(key)
-            unique.append(project)
-    return unique[:5]
+    return _unique_projects(sanitized)
 
 
 def _parse_month(value: str) -> date | None:
@@ -235,20 +252,24 @@ def _parse_month(value: str) -> date | None:
     if not match:
         return None
     month = MONTHS.get(match.group(1).lower())
-    if not month:
+    year = int(match.group(2))
+    if not month or year < 1:
         return None
-    return date(int(match.group(2)), month, 1)
+    return date(year, month, 1)
 
 
 def _month_span(start: date, end: date) -> int:
     return max(1, (end.year - start.year) * 12 + (end.month - start.month) + 1)
 
 
-def _experience_months(raw_text: str) -> int:
-    lines = _section_lines(raw_text, {"experience", "work experience", "professional experience"}, {
+def _experience_lines(raw_text: str) -> list[str]:
+    return _section_lines(raw_text, {"experience", "work experience", "professional experience"}, {
         "projects", "education", "technical skills", "skills", "certifications", "research", "research publications", "publications",
     })
-    text = "\n".join(lines)
+
+
+def _experience_months(raw_text: str) -> int:
+    text = "\n".join(_experience_lines(raw_text))
     total = 0
     date_pattern = (
         r"\b([A-Za-z]{3,9}\s+\d{4})\s*(?:-|–|—|to)\s*"
@@ -263,10 +284,7 @@ def _experience_months(raw_text: str) -> int:
 
 
 def _current_role(raw_text: str) -> str | None:
-    lines = _section_lines(raw_text, {"experience", "work experience", "professional experience"}, {
-        "projects", "education", "technical skills", "skills", "certifications", "research", "research publications", "publications",
-    })
-    for line in lines:
+    for line in _experience_lines(raw_text):
         if re.search(r"\b\d{4}\b|pakistan|islamabad|rawalpindi|lab|university|company", line, re.I):
             continue
         if 3 <= len(line) <= 80:
@@ -278,7 +296,10 @@ def _career_stage(raw_text: str, seniority: str | None, months: int) -> str:
     raw = raw_text.lower()
     if seniority == "intern" or months < 6 and re.search(r"\bintern(ship)?\b", raw):
         return "intern"
-    if re.search(r"\b(undergraduate|student|expected|present)\b", raw) and re.search(r"\b(bs|b\.s|bachelor|data science|computer science)\b", raw):
+    # "Present" only means still studying inside the education section; elsewhere it is a current job.
+    education = "\n".join(_section_lines(raw, {"education"}, SECTION_HEADERS - {"education"}))
+    studying = re.search(r"\b(undergraduate|student|expected)\b", raw) or re.search(r"\bpresent\b", education)
+    if studying and re.search(r"\b(bs|b\.s|bachelor|data science|computer science)\b", raw):
         return "student"
     if months >= 60 or seniority in {"senior", "lead"}:
         return "senior"
@@ -289,10 +310,14 @@ def _career_stage(raw_text: str, seniority: str | None, months: int) -> str:
     return "early"
 
 
+def mentions_internship(text: str) -> bool:
+    return bool(re.search(r"\bintern(s|ed|ing|ship|ships|ee|ees)?\b", text, re.I))
+
+
 def deterministic_extract(raw_text: str, target_role: str) -> CandidateProfile:
     links = _extract_links(raw_text)
-    lower = raw_text.lower()
-    email = (re.search(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", raw_text) or [None])[0]
+    # Bounded lengths: an open-ended match takes quadratic time on long text without an "@".
+    email = (re.search(r"[\w.+-]{1,64}@[\w.-]{1,255}\.[A-Za-z]{2,}", raw_text) or [None])[0]
     phone = (re.search(r"(?:\+?\d[\d\s().-]{7,}\d)", raw_text) or [None])[0]
     name = next((line.strip() for line in raw_text.splitlines() if 2 <= len(line.strip()) <= 70), None)
 
@@ -343,9 +368,10 @@ def deterministic_extract(raw_text: str, target_role: str) -> CandidateProfile:
         profile.extraction_warnings.append("No clearly separated project section was detected.")
     if not profile.has_github:
         profile.extraction_warnings.append("No GitHub link was detected.")
-    if "intern" in lower:
+    # Whole words only: "international" is not an internship and "leadership" is not a lead role.
+    if mentions_internship(raw_text):
         profile.seniority_level = "intern"
-    elif "senior" in lower or "lead" in lower:
+    elif re.search(r"\b(senior|lead|team leader)\b", raw_text, re.I):
         profile.seniority_level = "senior"
     else:
         profile.seniority_level = "junior" if profile.projects else None
@@ -359,15 +385,18 @@ Extract a developer CV profile for target_role "{target_role}".
 Use the schema fields exactly. Use only evidence from the CV. Preserve explainability warnings.
 
 Baseline heuristic extraction:
-{baseline.model_dump_json()}
+{baseline.model_dump_json(exclude=_KNOWN_FIELDS)}
 
 CV text:
-{raw_text[:18000]}
+{raw_text[:MAX_PROMPT_CV_CHARS]}
 """
-    profile = invoke_model_openrouter_first(prompt, CandidateProfile)
-    profile.target_role = target_role
-    profile.raw_cv_text = raw_text
-    profile.projects = _sanitize_projects(profile.projects, raw_text, profile.name) or baseline.projects
+    extracted = invoke_model_openrouter_first(prompt, ExtractedProfile)
+    profile = CandidateProfile(
+        **extracted.model_dump(exclude=_KNOWN_FIELDS),
+        target_role=target_role,
+        raw_cv_text=raw_text,
+    )
+    profile.projects = _sanitize_projects(profile.projects, profile.name) or baseline.projects
     profile.total_experience_months = profile.total_experience_months or baseline.total_experience_months
     profile.current_role = profile.current_role or baseline.current_role
     profile.seniority_level = profile.seniority_level or baseline.seniority_level
@@ -384,6 +413,7 @@ def extract_profile(raw_text: str, target_role: str) -> CandidateProfile:
     try:
         return llm_extract(raw_text, target_role, baseline)
     except Exception as exc:
-        baseline.extraction_warnings.append(f"LLM extraction unavailable; deterministic extraction used. Reason: {exc}")
+        logger.warning("LLM extraction failed; using deterministic extraction. error=%s", type(exc).__name__)
+        baseline.extraction_warnings.append(EXTRACTION_FALLBACK_WARNING)
         baseline.raw_extraction_json = baseline.model_dump()
         return baseline

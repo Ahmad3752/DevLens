@@ -6,7 +6,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
-load_dotenv(ENV_PATH)
 
 
 class Settings(BaseSettings):
@@ -23,11 +22,14 @@ class Settings(BaseSettings):
     log_json: bool = Field(default=False, alias="LOG_JSON")
     storage_dir: Path = Path(__file__).resolve().parents[1] / "storage"
 
-    model_config = SettingsConfigDict(env_file=ENV_PATH, extra="ignore")
+    model_config = SettingsConfigDict(extra="ignore")
 
 
 @lru_cache
 def get_settings() -> Settings:
+    # Loaded into os.environ rather than through pydantic's env_file because boto3
+    # reads the AWS credentials from the process environment.
+    load_dotenv(ENV_PATH)
     settings = Settings()
     base = (settings.openrouter_api_base or "").split("#", 1)[0].strip().rstrip("/")
     if base in {"https://api.openrouter.ai", "https://openrouter.ai"}:
@@ -41,5 +43,4 @@ def get_settings() -> Settings:
         settings.devlens_redis_url = settings.devlens_redis_url.strip()
     if settings.redis_url:
         settings.redis_url = settings.redis_url.strip()
-    settings.storage_dir.mkdir(parents=True, exist_ok=True)
     return settings

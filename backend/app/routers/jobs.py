@@ -5,7 +5,7 @@ from httpx import HTTPError
 
 from app.constants.roles import ROLE_LABELS
 from app.schemas.jobs import CandidateJobsResponse
-from app.services.jobs import JobsConfigurationError, build_job_filters, fetch_relevant_jobs
+from app.services.jobs import JobsConfigurationError, JobsResponseError, build_job_filters, fetch_relevant_jobs
 from app.services.pipeline import load_result
 
 
@@ -16,9 +16,9 @@ logger = logging.getLogger("devlens.api.jobs")
 @router.get("/{candidate_id}/jobs", response_model=CandidateJobsResponse)
 def get_candidate_jobs(
     candidate_id: str,
-    employment_type: str | None = Query(default=None),
-    experience_level: str | None = Query(default=None),
-    workplace_type: str | None = Query(default=None),
+    employment_type: str | None = Query(default=None, max_length=64),
+    experience_level: str | None = Query(default=None, max_length=64),
+    workplace_type: str | None = Query(default=None, max_length=64),
     limit: int = Query(default=50, ge=1, le=100),
 ):
     result = load_result(candidate_id)
@@ -40,7 +40,7 @@ def get_candidate_jobs(
         jobs, cache_status, metadata = fetch_relevant_jobs(candidate_id, result.profile, filters)
     except JobsConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except HTTPError as exc:
+    except (HTTPError, JobsResponseError) as exc:
         logger.warning("Supabase jobs request failed candidate_id=%s", candidate_id, exc_info=True)
         raise HTTPException(status_code=502, detail="Could not load relevant jobs from Supabase.") from exc
     except ValueError as exc:

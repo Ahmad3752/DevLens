@@ -1,15 +1,16 @@
 .env
+.env.*
+!.env.example
 .venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
 
 frontend/node_modules/
 frontend/dist/
 
-backend/storage/*.json
-backend/storage/jobs/
-backend/storage/uploads/
+backend/storage/
 
 *.log
 .DS_Store

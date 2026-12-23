@@ -1,3 +1,4 @@
+import inspect
 import logging
 import sys
 from typing import Any
@@ -12,8 +13,9 @@ class InterceptHandler(logging.Handler):
         except ValueError:
             level = record.levelno
 
-        frame, depth = logging.currentframe(), 2
-        while frame and frame.f_code.co_filename == logging.__file__:
+        # Skip this handler and the logging module so the record shows the real call site.
+        frame, depth = inspect.currentframe(), 0
+        while frame and (depth == 0 or frame.f_code.co_filename == logging.__file__):
             frame = frame.f_back
             depth += 1
 
@@ -48,4 +50,6 @@ def setup_logging(log_level: str = "INFO", json_logs: bool = False) -> None:
         logging.getLogger(logger_name).propagate = True
 
     logging.getLogger("uvicorn.access").disabled = True
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    # At INFO or DEBUG these log request URLs and bodies, which contain CV text and emails.
+    for logger_name in ("httpx", "httpcore", "openai", "botocore", "boto3", "urllib3"):
+        logging.getLogger(logger_name).setLevel(logging.WARNING)

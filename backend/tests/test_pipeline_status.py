@@ -3,10 +3,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
+
 from app.schemas.cv import CandidateProfile, CandidateResult, Project, ScoreSummary
 from app.services.category_views import apply_workspace_fields, build_category_views
 from app.services.pipeline import create_pipeline_status, load_pipeline_status, process_cv, update_stage
+from app.services.scoring.llm_modules import StructuredModuleScore
 from app.services.scoring.utils import make_module
+from helpers import OfflineTestCase, make_pdf
 
 
 class DummySettings:
@@ -241,6 +245,41 @@ class PipelineLoggingTests(unittest.TestCase):
         self.assertIn("Scoring completed", joined)
         self.assertIn("CV pipeline completed", joined)
         self.assertNotIn("SECRET_RAW_CV_TEXT", joined)
+
+
+class PipelineSideEffectTests(OfflineTestCase):
+    def setUp(self):
+        super().setUp()
+        self.pdf = self.storage / "cv.pdf"
+        self.pdf.write_bytes(make_pdf())
+        self.store_cache = self.patch("app.services.pipeline.store_score_cache", return_value=True)
+
+    def test_degraded_score_is_not_cached(self):
+        process_cv(self.pdf, "backend", "candidate-1")
+        self.store_cache.assert_not_called()
+
+        # Extraction still falls back, so the result is degraded even though scoring worked.
+        self.scoring_llm.side_effect = None
+        self.scoring_llm.return_value = StructuredModuleScore(score=5)
+        process_cv(self.pdf, "backend", "candidate-2")
+        self.store_cache.assert_not_called()
+
+        self.extraction_llm.side_effect = lambda _prompt, schema: schema(name="Sana Malik")
+        process_cv(self.pdf, "backend", "candidate-3")
+        self.store_cache.assert_called_once()
+
+    def test_supabase_failure_keeps_the_result_and_hides_the_email(self):
+        request = httpx.Request("GET", "https://db.invalid/rest/v1/users?email=eq.sana.malik%40example.com")
+        error = httpx.HTTPStatusError(f"401 for {request.url}", request=request, response=httpx.Response(401, request=request))
+
+        with patch("app.services.pipeline.persist_candidate_score", side_effect=error):
+            with self.assertLogs("devlens.pipeline", level="INFO") as logs:
+                process_cv(self.pdf, "backend", "candidate-1")
+
+        joined = "\n".join(logs.output)
+        self.assertEqual(load_pipeline_status("candidate-1").status, "complete")
+        self.assertIn("status_code=401", joined)
+        self.assertNotIn("sana.malik", joined)
 
 
 if __name__ == "__main__":

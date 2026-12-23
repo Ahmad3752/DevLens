@@ -53,7 +53,7 @@ class ScoreCacheTests(unittest.TestCase):
     def test_score_cache_key_uses_devlens_namespace(self):
         key = build_score_cache_key("abc123", "ai_ml")
 
-        self.assertEqual(key, "devlens:score:abc123:ai_ml")
+        self.assertEqual(key, "devlens:score:v2:abc123:ai_ml")
 
     def test_load_cached_score_replaces_candidate_id(self):
         cached_payload = sample_result("candidate-old").model_dump_json()
@@ -64,7 +64,7 @@ class ScoreCacheTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result.candidate_id, "candidate-new")
         self.assertEqual(result.summary.overall_score, 74)
-        self.assertEqual(redis.get_calls, ["devlens:score:abc123:ai_ml"])
+        self.assertEqual(redis.get_calls, ["devlens:score:v2:abc123:ai_ml"])
 
     def test_store_score_cache_sets_seven_day_ttl(self):
         redis = FakeRedis()
@@ -73,7 +73,7 @@ class ScoreCacheTests(unittest.TestCase):
         stored = store_score_cache("abc123", "ai_ml", result, redis_client=redis)
 
         self.assertTrue(stored)
-        self.assertEqual(redis.setex_calls[0][0], "devlens:score:abc123:ai_ml")
+        self.assertEqual(redis.setex_calls[0][0], "devlens:score:v2:abc123:ai_ml")
         self.assertEqual(SCORE_CACHE_TTL_SECONDS, 60 * 60 * 24 * 7)
         self.assertEqual(redis.setex_calls[0][1], SCORE_CACHE_TTL_SECONDS)
         self.assertEqual(json.loads(redis.setex_calls[0][2])["candidate_id"], "candidate-old")

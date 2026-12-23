@@ -5,11 +5,13 @@ import re
 from typing import Any
 
 import httpx
+from pydantic import ValidationError
 
 from app.config import get_settings
 from app.constants.roles import ROLE_LABELS
 from app.schemas.cv import CandidateProfile
 from app.schemas.jobs import CacheStatus, JobFilters, RelevantJob
+from app.services.redis_client import get_redis_client
 
 
 logger = logging.getLogger("devlens.jobs")
@@ -64,6 +66,10 @@ _SAFE_ARRAY_CHARS = re.compile(r"[^A-Za-z0-9_ .+#/-]")
 
 class JobsConfigurationError(RuntimeError):
     pass
+
+
+class JobsResponseError(RuntimeError):
+    """Supabase answered with something that is not a list of jobs."""
 
 
 def normalize_filter_text(value: str | None) -> str | None:
@@ -133,7 +139,7 @@ def fetch_relevant_jobs(
         }
 
     rows, cache_status = _load_job_rows(profile.target_role, filters, http_client=http_client, redis_client=redis_client)
-    jobs = [_normalize_job(row) for row in rows]
+    jobs = [job for job in map(_normalize_job, rows) if job is not None]
     jobs.sort(key=_freshness_key, reverse=True)
     return jobs, cache_status, {"source_rows": len(rows)}
 
@@ -148,7 +154,7 @@ def _load_job_rows(
     settings = get_settings()
     cache_key = build_jobs_cache_key(role_key, filters)
     cache_status: CacheStatus = "disabled"
-    redis_conn = redis_client if redis_client is not None else _get_redis_client(settings)
+    redis_conn = redis_client if redis_client is not None else get_redis_client(settings)
 
     if redis_conn is not None:
         try:
@@ -190,13 +196,16 @@ def _query_supabase_jobs(role_key: str, filters: JobFilters, *, http_client: htt
         with httpx.Client(timeout=12) as client:
             response = client.get(url, params=params, headers=headers)
     response.raise_for_status()
-    payload = response.json()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise JobsResponseError("Supabase jobs response was not valid JSON.") from exc
     if not isinstance(payload, list):
-        raise RuntimeError("Supabase jobs response was not a list.")
+        raise JobsResponseError("Supabase jobs response was not a list.")
     return [row for row in payload if isinstance(row, dict)]
 
 
-def _normalize_job(row: dict[str, Any]) -> RelevantJob:
+def _normalize_job(row: dict[str, Any]) -> RelevantJob | None:
     job_skills = _clean_list(row.get("tech_stack"))
     requirement_terms = _clean_list(row.get("requirements"))
 
@@ -222,27 +231,16 @@ def _normalize_job(row: dict[str, Any]) -> RelevantJob:
         "benefits": _clean_list(row.get("benefits")),
         "salary_period": str(row.get("salary_period") or "unknown"),
     }
-    return RelevantJob.model_validate(payload)
+    try:
+        return RelevantJob.model_validate(payload)
+    except ValidationError as exc:
+        # One badly scraped row must not hide every other job.
+        logger.warning("Skipping malformed job row id=%s errors=%s", payload["id"], exc.error_count())
+        return None
 
 
 def _freshness_key(job: RelevantJob) -> tuple[int, str, str]:
     return (1 if job.posted_at else 0, job.posted_at or "", job.scraped_at or "")
-
-
-def _get_redis_client(settings) -> Any | None:
-    redis_url = settings.devlens_redis_url or settings.redis_url
-    if not redis_url:
-        return None
-    try:
-        import redis
-    except ImportError:
-        logger.info("Redis package is not installed; jobs cache disabled.")
-        return None
-    try:
-        return redis.from_url(redis_url, decode_responses=True, socket_timeout=5, socket_connect_timeout=5)
-    except Exception:
-        logger.warning("Redis client setup failed; jobs cache disabled.", exc_info=True)
-        return None
 
 
 def _array_literal(values: list[str]) -> str:
