@@ -6,6 +6,7 @@ import {
   buildScoreReportTabs,
   buildTabs,
   clampSubScoreForDisplay,
+  evidenceItemsForCategory,
   moduleNormalizedScore,
   moduleScoreLabel,
   normalizeWorkspace,
@@ -120,4 +121,15 @@ test("buildScoreReportTabs adds Relevant Jobs after score sections", () => {
   const tabs = buildScoreReportTabs([{ key: "role_fit", name: "Role Fit" }]);
 
   assert.deepEqual(tabs.map((tab) => tab.key), ["overview", "role_fit", "relevant_jobs"]);
+});
+
+test("a report without a name uses a neutral label", () => {
+  assert.equal(normalizeWorkspace({ profile: {} }).candidateName, "Candidate");
+});
+
+test("evidence sentences stand in when no extracted items were returned", () => {
+  const items = [{ title: "Payments API" }];
+
+  assert.deepEqual(evidenceItemsForCategory({ extracted_items: items, evidence: ["Ignored"] }), items);
+  assert.deepEqual(evidenceItemsForCategory({ extracted_items: [], evidence: ["Uses Git"] }), [{ title: "Evidence 1", body: "Uses Git" }]);
 });

@@ -1,0 +1,280 @@
+@media (max-width: 1100px) {
+  .workspace-grid,
+  .result-hero,
+  .zone-grid,
+  .overview-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .upload-panel {
+    position: static;
+  }
+
+  .score-chip-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .overview-chart,
+  .overview-chips {
+    grid-row: auto;
+    grid-column: auto;
+  }
+
+  .overview-chip-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .shell {
+    width: min(100% - 20px, 1280px);
+    padding-top: 16px;
+  }
+
+  .topbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  h1 {
+    font-size: 38px;
+  }
+
+  .upload-panel,
+  .dashboard-surface,
+  .result-hero,
+  .post-result-hero,
+  .category-header,
+  .category-score-header,
+  .zone {
+    padding: 14px;
+  }
+
+  .hero-identity,
+  .category-title-row {
+    flex-direction: column;
+  }
+
+  .hero-identity > span {
+    white-space: normal;
+  }
+
+  .hero-score-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .desktop-tabs {
+    display: none;
+  }
+
+  .mobile-tab-select {
+    display: grid;
+  }
+
+  .chart-row {
+    grid-template-columns: 1fr 46px;
+  }
+
+  .chart-row div {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .pipeline-node {
+    min-width: 166px;
+  }
+
+  .score-chip-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .category-header {
+    flex-direction: column;
+  }
+
+  .category-badge {
+    width: 100%;
+  }
+
+  .detail-table {
+    grid-template-columns: 1fr;
+  }
+
+  .overview-chip-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .empty-state {
+    min-height: 480px;
+  }
+}
+
+@media (max-width: 1180px) {
+  .score-dashboard {
+    padding-top: 64px;
+  }
+
+  .score-sidebar {
+    position: sticky;
+    inset: auto;
+    top: 64px;
+    width: auto;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) 150px minmax(0, 2fr) auto;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 18px;
+    border-right: 0;
+    border-bottom: 1px solid var(--dash-outline);
+  }
+
+  .score-sidebar-total {
+    padding: 10px 12px;
+  }
+
+  .score-sidebar-total strong {
+    font-size: 26px;
+  }
+
+  .score-sidebar-nav {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 0 0 3px;
+  }
+
+  .score-nav-item {
+    min-width: 168px;
+  }
+
+  .score-sidebar-back {
+    margin: 0;
+    white-space: nowrap;
+  }
+
+  .score-main {
+    padding: 20px 24px 40px;
+  }
+
+  .score-summary-grid,
+  .score-overview-grid,
+  .score-category-card-grid,
+  .score-category-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .score-breakdown-panel,
+  .score-role-summary {
+    grid-row: auto;
+    grid-column: span 2;
+  }
+
+  .score-wide-stack {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 760px) {
+  .score-dashboard {
+    padding-top: 0;
+  }
+
+  .score-topbar {
+    position: static;
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 16px;
+  }
+
+  .score-topbar-actions {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .score-button {
+    flex: 1;
+    padding: 0 12px;
+  }
+
+  .score-sidebar {
+    display: none;
+  }
+
+  .score-main {
+    padding: 16px;
+  }
+
+  .score-mobile-nav {
+    display: grid;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+
+  .score-mobile-nav span {
+    color: var(--dash-muted);
+    font-size: 13px;
+    font-weight: 850;
+  }
+
+  .score-summary-grid,
+  .score-overview-grid,
+  .score-category-card-grid,
+  .score-category-grid,
+  .score-two-column,
+  .job-result-card {
+    grid-template-columns: 1fr;
+  }
+
+  .jobs-hero,
+  .job-title-row {
+    flex-direction: column;
+  }
+
+  .jobs-hero-actions,
+  .jobs-hero-actions .score-button {
+    width: 100%;
+  }
+
+  .job-result-side {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .job-apply-link {
+    grid-column: 1 / -1;
+  }
+
+  .score-verdict-card,
+  .score-breakdown-panel,
+  .score-role-summary,
+  .score-wide-stack {
+    grid-column: auto;
+  }
+
+  .score-summary-card,
+  .score-panel,
+  .score-category-card,
+  .score-category-report-hero {
+    padding: 14px;
+  }
+
+  .score-category-report-hero {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .score-ring-meter {
+    width: 104px;
+    height: 104px;
+    flex-basis: 104px;
+  }
+
+  .score-category-report-hero h2 {
+    font-size: 28px;
+  }
+
+  .score-metric-value strong {
+    font-size: 48px;
+  }
+}

@@ -1,3 +1,5 @@
+import { formatDetail, formatScore } from "./format.mjs";
+
 export function scoreBand(score) {
   const value = Number(score || 0);
   if (value >= 90) return { className: "tone-purple", label: "Excellent", matchLabel: "Elite Match" };
@@ -156,22 +158,18 @@ export function normalizeCategories(result) {
   }));
 }
 
-function formatScore(value) {
-  const number = Number(value || 0);
-  return Number.isInteger(number) ? String(number) : number.toFixed(1).replace(/\.0$/, "");
-}
-
-function formatDetail(value) {
-  if (Array.isArray(value)) return value.join(", ");
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (typeof value === "object" && value !== null) return JSON.stringify(value);
-  return String(value);
-}
-
 export function buildTabs(categories) {
   return [{ key: "overview", name: "Overview" }, ...categories];
 }
 
 export function buildScoreReportTabs(categories) {
   return [...buildTabs(categories), { key: "relevant_jobs", name: "Relevant Jobs" }];
+}
+
+export function evidenceItemsForCategory(category) {
+  if (category.extracted_items?.length) return category.extracted_items;
+  return (category.evidence || []).map((item, index) => ({
+    title: `Evidence ${index + 1}`,
+    body: item,
+  }));
 }
