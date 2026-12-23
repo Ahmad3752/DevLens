@@ -1,5 +1,7 @@
 # DevLens
 
+[![CI/CD](https://github.com/Ahmad3752/DevLens/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/Ahmad3752/DevLens/actions/workflows/ci-cd.yml)
+
 **An AI-powered developer evaluation and profiling system that automatically extracts and scores developer profiles from CVs.**
 
 DevLens uses advanced LLM technology to intelligently parse CVs, extract comprehensive developer profiles, and provide multi-dimensional scoring across various competency areas. Perfect for technical recruiting, talent assessment, and developer profiling workflows.
@@ -8,62 +10,66 @@ DevLens uses advanced LLM technology to intelligently parse CVs, extract compreh
 
 - **🎯 Automated CV Parsing**: Extract structured developer information from PDF CVs using intelligent LLM-powered parsing
 - **📊 Multi-Module Scoring**: Evaluate developers across multiple dimensions:
-  - Technical Skills Assessment
-  - Experience & Project Work
-  - Education & Certifications
+  - Technical Skill Match
+  - Project & Work Evidence
+  - Professional Experience
   - Engineering Practices
   - Role-Specific Fit
-  - Code Quality & CV Quality Metrics
+  - Education & Certifications
+  - Research & Publications (AI/ML and Data Science roles only)
+  - CV Quality & Communication
 - **🔍 Role-Based Evaluation**: Tailor assessments for different developer roles (e.g., Full-Stack, Backend, Frontend, DevOps, etc.)
 - **📈 Comprehensive Profiles**: Generate detailed developer profiles with structured data extraction
 - **🔄 Pipeline Status Tracking**: Monitor CV processing progress through extraction and scoring phases
 - **⚡ Powered by LangGraph**: Uses LangGraph workflows for robust, multi-step evaluation pipelines
-- **🤖 Multiple LLM Providers**: Support for OpenAI and AWS LLMs for flexible deployment
+- **🤖 Multiple LLM Providers**: OpenRouter and AWS Bedrock, with rule-based scoring when neither is available
+- **💼 Relevant Jobs**: Lists active jobs for the selected role from Supabase
 
 ## Project Structure
 
 ```
 DevLens/
-├── backend/                    # Python FastAPI backend
+├── backend/
 │   ├── app/
-│   │   ├── main.py            # FastAPI application entry point
-│   │   ├── config.py          # Configuration management
-│   │   ├── routers/           # API endpoints
-│   │   │   └── candidates.py  # CV upload & candidate endpoints
-│   │   ├── services/          # Core business logic
-│   │   │   ├── llm_client.py # LLM provider integration
-│   │   │   ├── pdf_parser.py # PDF extraction
-│   │   │   ├── extractor.py  # Profile extraction logic
-│   │   │   └── pipeline.py    # Processing pipeline orchestration
-│   │   └── schemas/           # Pydantic models
-│   ├── developer/             # Developer evaluation module
-│   │   ├── service.py         # Evaluation orchestration
-│   │   ├── extraction.py      # Profile extraction
-│   │   ├── models.py          # Developer profile data models
-│   │   └── scoring/           # Scoring modules
-│   │       ├── technical_skill.py
-│   │       ├── experience.py
-│   │       ├── education_certifications.py
-│   │       ├── engineering_practices.py
-│   │       ├── role_fit.py
-│   │       └── aggregate.py   # Overall score aggregation
-│   ├── storage/               # Persistent storage
-│   │   ├── *.json            # Processed profiles & results
-│   │   └── jobs/             # Job/role metadata
-│   └── requirements.txt        # Python dependencies
-├── frontend/                   # React.js frontend
-│   ├── src/
-│   │   ├── main.jsx          # React entry point
-│   │   ├── styles.css        # Application styling
-│   │   └── workspaceUtils.mjs # Utility functions
-│   ├── package.json           # Node.js dependencies
-│   └── index.html             # HTML template
-├── stitch/                     # Design & UI resources
-│   ├── DESIGN.md              # Design system documentation
-│   └── code.html              # Design components
-├── pr.ipynb                    # Jupyter notebook for analysis/prototyping
-├── run_backend.ps1            # PowerShell script to start backend
-└── README.md                   # This file
+│   │   ├── main.py             # FastAPI application entry point
+│   │   ├── config.py           # Settings read from the environment
+│   │   ├── middleware.py       # Request logging and body size limit
+│   │   ├── frontend.py         # Serves the built frontend
+│   │   ├── logging_config.py
+│   │   ├── constants/roles.py  # Roles, module labels and score weights
+│   │   ├── routers/            # API endpoints (candidates, jobs)
+│   │   ├── schemas/            # Pydantic models
+│   │   └── services/
+│   │       ├── pipeline.py     # Runs a CV through extraction, scoring and saving
+│   │       ├── pdf_parser.py   # PDF text extraction and limits
+│   │       ├── extractor.py    # Profile extraction (LLM with rule-based fallback)
+│   │       ├── scoring/        # Scoring modules and the LangGraph workflow
+│   │       ├── llm_client.py   # OpenRouter and Bedrock clients
+│   │       ├── storage.py      # Uploaded PDFs and JSON files on disk
+│   │       ├── jobs.py         # Relevant jobs from Supabase
+│   │       ├── score_cache.py  # Redis cache for scores
+│   │       └── supabase_scores.py
+│   ├── developer/              # Earlier evaluation code, not used by the app
+│   ├── tests/
+│   ├── check_llm.py            # Manual check, calls the real LLM provider
+│   ├── check_jobs_integrations.py  # Manual check, calls the real Supabase and Redis
+│   ├── requirements.txt
+│   └── requirements-dev.txt    # Adds the linter
+├── frontend/
+│   └── src/
+│       ├── App.jsx             # Upload workspace and report switch
+│       ├── api.mjs             # All calls to the backend
+│       ├── pipeline.mjs        # Pipeline states and polling
+│       ├── format.mjs          # Display formatting
+│       ├── workspaceUtils.mjs  # Turns the score response into what the UI shows
+│       ├── hooks/
+│       ├── components/
+│       └── styles/             # index.css imports the rest; order matters
+├── stitch/                     # Design mock and notes
+├── .env.example                # Every supported environment variable
+├── Dockerfile
+├── render.yaml
+└── run_backend.ps1
 ```
 
 ## Tech Stack
@@ -72,9 +78,8 @@ DevLens/
 - **Framework**: FastAPI (Python)
 - **PDF Processing**: PyMuPDF
 - **LLM Orchestration**: LangGraph
-- **LLM Providers**: 
-  - OpenAI (GPT models)
-  - AWS (Bedrock)
+- **LLM Providers**: OpenRouter and AWS Bedrock
+- **Optional services**: Supabase (jobs, saved scores) and Redis (cache)
 - **Data Validation**: Pydantic
 - **Server**: Uvicorn
 
@@ -82,38 +87,33 @@ DevLens/
 - **Framework**: React 19
 - **Build Tool**: Vite 7
 - **UI Icons**: Lucide React
-- **Language**: JavaScript/TypeScript
+- **Language**: JavaScript
 
 ## Getting Started
 
 ### Prerequisites
-- Python 3.10+
-- Node.js 18+
-- LLM API credentials (OpenAI and/or AWS)
+- Python 3.11
+- Node.js 24 (22.13 or later also works)
+- An OpenRouter key or AWS Bedrock credentials. Without them, rule-based scoring is used.
 
 ### Backend Setup
 
+Run these from the repository root.
+
 1. **Install dependencies**:
-   ```bash
-   cd backend
-   pip install -r requirements.txt
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r backend/requirements-dev.txt
    ```
 
-2. **Configure environment variables** (create `.env` file):
-   ```env
-   OPENAI_API_KEY=your_openai_key
-   AWS_ACCESS_KEY_ID=your_aws_key
-   AWS_SECRET_ACCESS_KEY=your_aws_secret
-   ```
+2. **Configure environment variables**: copy `.env.example` to `.env` and fill in what you need.
 
 3. **Start the backend**:
-   ```bash
-   # Using PowerShell
+   ```powershell
    .\run_backend.ps1
-   
-   # Or directly
-   uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
    ```
+   On macOS or Linux, activate the virtual environment and run
+   `uvicorn app.main:app --reload --host 127.0.0.1 --port 8000` from `backend/`.
 
 The API will be available at `http://127.0.0.1:8000`
 
@@ -122,7 +122,7 @@ The API will be available at `http://127.0.0.1:8000`
 1. **Install dependencies**:
    ```bash
    cd frontend
-   npm install
+   npm ci
    ```
 
 2. **Start development server**:
@@ -130,7 +130,9 @@ The API will be available at `http://127.0.0.1:8000`
    npm run dev
    ```
 
-The application will be available at `http://127.0.0.1:5173`
+The application will be available at `http://127.0.0.1:5173`. The development server calls the API at `http://127.0.0.1:8000`; set `VITE_API_URL` to use another address.
+
+After `npm run build`, the backend also serves the frontend itself at `http://127.0.0.1:8000`.
 
 ## Deployment on Render
 
@@ -199,6 +201,7 @@ On every pull request and push to `main`, GitHub Actions runs:
 
 - Backend lint with Ruff
 - Backend unit tests
+- Frontend lint with ESLint
 - Frontend Node tests
 - Frontend production build
 
@@ -218,16 +221,23 @@ Because deploys are controlled by GitHub Actions, `render.yaml` sets `autoDeploy
 
 ### Candidates & CV Processing
 - `GET /roles` - Available evaluation roles
-- `POST /candidates/upload` - Upload CV (PDF)
-  - Parameters: `file` (PDF), `target_role` (string)
-  - Returns: `candidate_id` and initial pipeline status
-- `GET /candidates/{candidate_id}/status` - Get processing status
-- `GET /candidates/{candidate_id}/result` - Get evaluation results
+- `POST /candidates/upload/start` - Upload a CV and score it in the background (used by the frontend)
+  - Form fields: `file` (PDF), `target_role` (role key, required, for example `ai_ml`)
+  - Returns: `candidate_id` and the initial pipeline status
+- `POST /candidates/upload` - Upload a CV and wait for the full result
+- `GET /candidates/{candidate_id}/status` - Pipeline status; `not_found` when the ID is unknown
+- `GET /candidates/{candidate_id}/scores` - Evaluation result
+- `GET /candidates/{candidate_id}/jobs` - Relevant jobs for the candidate's role
+  - Optional filters: `employment_type`, `experience_level`, `workplace_type`, `limit` (1-100, default 50)
+
+A CV can be up to 10 MB, 50 pages and 200,000 characters of text. It must contain selectable text, because scanned images are not read.
+
+The API has no authentication: anyone who knows a `candidate_id` can read that candidate's status, scores and profile.
 
 ## Usage Workflow
 
 1. **Upload CV**: User uploads a PDF CV and selects a target role
-2. **Extraction Phase**: Backend parses PDF and extracts structured developer profile using LLMs
+2. **Extraction Phase**: Backend parses the PDF and extracts a structured developer profile using an LLM
 3. **Scoring Phase**: Multi-module scoring agents evaluate the candidate across different dimensions
 4. **Results**: Generate comprehensive score summary with module-level and overall grades
 5. **Display**: Frontend presents the developer profile and scores
@@ -235,65 +245,67 @@ Because deploys are controlled by GitHub Actions, `render.yaml` sets `autoDeploy
 ## Scoring Modules
 
 The system evaluates developers across these modules:
-- **Technical Skills**: Programming languages, frameworks, tools proficiency
-- **Experience**: Years of experience, project complexity, role progression
-- **Education**: Degrees, certifications, continuous learning
-- **Engineering Practices**: Code quality awareness, testing, architecture knowledge
-- **Role Fit**: Alignment with specific job role requirements
-- **CV Quality**: Clarity, completeness, professionalism of CV presentation
+- **Technical Skill Match**: Languages, frameworks and tools relevant to the role
+- **Project & Work Evidence**: Relevance, complexity and measurable impact of projects
+- **Professional Experience**: Duration, role relevance and progression
+- **Engineering Practices**: Testing, version control, deployment and architecture evidence
+- **Role-Specific Fit**: Alignment with the selected role
+- **Education & Certifications**: Degrees and certifications
+- **Research & Publications**: AI/ML Engineer and Data Scientist only
+- **CV Quality & Communication**: Clarity and completeness of the CV
 
-Each module produces a score and contributes to the overall developer assessment.
+The overall score is the sum of the module scores divided by the total available points. The weights per role are in `backend/app/constants/roles.py`.
 
 ## Development
 
-### Running Tests
+### Running Checks
 ```bash
-cd backend
-pytest tests/
+# From backend/, with the virtual environment active
+python -m unittest discover -s tests -p "test*.py"
+python -m ruff check app developer tests
+
+# From frontend/
+npm run lint
+npm test
+npm run build
 ```
 
-### Notebook Exploration
-The `pr.ipynb` Jupyter notebook can be used for:
-- Testing LLM integrations
-- Analyzing extracted profiles
-- Prototyping new scoring modules
-- Data exploration
+The tests use fakes for the LLM, Supabase and Redis, so they need no credentials.
+
+`tests/fixtures/scoring_golden.json` records the exact scores of sample CVs. If a test fails because a score changed on purpose, run the tests once with `UPDATE_GOLDEN=1` and review the fixture's diff.
+
+When extraction or scoring logic changes, raise `SCORE_CACHE_VERSION` in `backend/app/services/score_cache.py` so that cached results from the old logic are not reused.
 
 ## Architecture Highlights
 
 - **Asynchronous Processing**: CV processing runs in background tasks for better UX
 - **LangGraph Workflows**: Robust, stateful multi-step evaluation pipelines
-- **Modular Scoring**: Each scoring dimension is independently pluggable
-- **Persistent Storage**: JSON-based storage for profiles and results
+- **Modular Scoring**: Each scoring dimension is a separate function
+- **File Storage**: JSON files for profiles and results, with optional Supabase persistence
 - **CORS-Enabled**: Frontend and backend can run independently
 
 ## Configuration
 
 Key configuration files:
+- `.env.example` - Supported environment variables
 - `backend/app/config.py` - Application settings
 - `backend/app/constants/roles.py` - Available evaluation roles
 - `stitch/DESIGN.md` - UI design system
 
 ## Logging
 
-Logs are configured at startup with:
-- Format: `%(asctime)s %(levelname)s [%(name)s] %(message)s`
-- Level: INFO (can be adjusted in code)
+Logs go to standard error with a request ID on every request line. `LOG_LEVEL` sets the level (default `INFO`) and `LOG_JSON=true` switches to one JSON object per line. The request ID is returned in the `x-request-id` response header.
 
 ## Future Enhancements
 
 Potential improvements:
+- Sign-in, so that candidate results are private
 - Database integration (replace JSON storage)
-- Caching layer for LLM responses
 - Batch processing for multiple CVs
 - Advanced filtering and analytics dashboard
 - Custom role templates
 - A/B testing for scoring models
 
-## License
+## Author
 
-[Add appropriate license]
-
-## Contact
-
-[Add contact information]
+Ahmad Ali Javed ([@Ahmad3752](https://github.com/Ahmad3752))
