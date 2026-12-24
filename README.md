@@ -49,7 +49,6 @@ DevLens/
 │   │       ├── jobs.py         # Relevant jobs from Supabase
 │   │       ├── score_cache.py  # Redis cache for scores
 │   │       └── supabase_scores.py
-│   ├── developer/              # Earlier evaluation code, not used by the app
 │   ├── tests/
 │   ├── check_llm.py            # Manual check, calls the real LLM provider
 │   ├── check_jobs_integrations.py  # Manual check, calls the real Supabase and Redis
@@ -262,7 +261,7 @@ The overall score is the sum of the module scores divided by the total available
 ```bash
 # From backend/, with the virtual environment active
 python -m unittest discover -s tests -p "test*.py"
-python -m ruff check app developer tests
+python -m ruff check app tests
 
 # From frontend/
 npm run lint

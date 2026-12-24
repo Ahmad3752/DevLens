@@ -33,7 +33,7 @@ jobs:
 
       - name: Lint backend
         working-directory: backend
-        run: python -m ruff check app developer tests
+        run: python -m ruff check app tests
 
       - name: Test backend
         working-directory: backend

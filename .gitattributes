@@ -1,5 +1,4 @@
 * text=auto
 
-# Design mock and scratch notebook, not the application code.
-*.ipynb linguist-documentation
+# Design mock, not the application code.
 stitch/** linguist-documentation

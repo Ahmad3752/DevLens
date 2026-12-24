@@ -13,5 +13,4 @@ frontend/dist/
 backend/storage/
 backend/tests/
 **/*.log
-pr.ipynb
 stitch/
