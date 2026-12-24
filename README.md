@@ -308,3 +308,7 @@ Potential improvements:
 ## Author
 
 Ahmad Ali Javed ([@Ahmad3752](https://github.com/Ahmad3752))
+
+## License
+
+[MIT](LICENSE)
